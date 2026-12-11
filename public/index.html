@@ -41,6 +41,11 @@
   .pick { display:flex; align-items:center; gap:8px; padding:6px 0; }
   .pick .n { width:22px; height:22px; border-radius:50%; background:var(--accent); display:inline-grid; place-items:center; font-size:12px; }
   #run { width:100%; margin-top:14px; padding:10px; }
+  #prog { display:none; margin-top:12px; }
+  #prog.on { display:block; }
+  #prog .track { height:10px; background:#14161a; border:1px solid var(--line); border-radius:6px; overflow:hidden; }
+  #prog .fill { height:100%; width:0; background:linear-gradient(90deg,var(--accent),#7aa8ff); transition:width .25s; }
+  #prog .lbl { display:flex; justify-content:space-between; font-size:12px; color:var(--muted); margin-top:4px; }
   #status { margin-top:12px; padding:9px 11px; border-radius:7px; font-size:13px; display:none; }
   #status.busy { display:block; background:#202838; color:var(--accent); }
   #status.ok { display:block; background:#1b2e26; color:var(--ok); }
@@ -74,6 +79,7 @@
       <button data-t="trim" class="on">Кесүү</button>
       <button data-t="concat">Бириктирүү</button>
       <button data-t="text">Текст</button>
+      <button data-t="fade">Fade</button>
       <button data-t="audio">Үн</button>
     </div>
 
@@ -109,6 +115,16 @@
       <div class="hint">Убакытты бош калтырсаңыз, текст видеонун бою көрүнөт.</div>
     </div>
 
+    <div id="p-fade" hidden>
+      <div class="row">
+        <div><label>Басылып чыгуу (сек)</label><input type="number" id="f-in" min="0" step="0.1" value="1"></div>
+        <div><label>Өчүү (сек)</label><input type="number" id="f-out" min="0" step="0.1" value="1"></div>
+      </div>
+      <label>Түсү</label><select id="f-color"><option value="black">Кара</option><option value="white">Ак</option></select>
+      <div class="hint">Сүрөт жана үн бирге акырындап пайда болот / өчөт. 0 коюлса, ал тарап колдонулбайт.</div>
+      <div class="hint" id="f-hint"></div>
+    </div>
+
     <div id="p-audio" hidden>
       <label>Музыка / үн файлы</label><select id="a-file"></select>
       <div class="pick"><input type="checkbox" id="a-mix"><label for="a-mix" style="margin:0">Видеонун үнү менен аралаштыруу</label></div>
@@ -116,6 +132,7 @@
     </div>
 
     <button class="primary" id="run" disabled>Колдонуу</button>
+    <div id="prog"><div class="track"><div class="fill"></div></div><div class="lbl"><span id="prog-t"></span><span id="prog-p"></span></div></div>
     <div id="status"></div>
   </section>
 </main>
@@ -127,6 +144,17 @@ const state = { files: [], current: null, tab: 'trim', concat: [], busy: false }
 const fmt = (s) => { s = Math.round(s); return `${Math.floor(s / 60)}:${String(s % 60).padStart(2, '0')}`; };
 const mb = (b) => (b / 1048576).toFixed(1) + ' МБ';
 const num = (v) => (v === '' ? undefined : Number(v));
+
+function progress(label, frac) {
+  const el = $('#prog');
+  if (label === null) { el.classList.remove('on'); return; }
+  el.classList.add('on');
+  const pct = frac === undefined ? null : Math.round(frac * 100);
+  $('#prog .fill').style.width = (pct ?? 100) + '%';
+  $('#prog .fill').style.opacity = pct === null ? .5 : 1;
+  $('#prog-t').textContent = label;
+  $('#prog-p').textContent = pct === null ? '' : pct + '%';
+}
 
 function status(kind, msg) {
   const el = $('#status');
@@ -202,10 +230,17 @@ function updateRun() {
     trim: f && f.kind === 'video',
     concat: state.concat.length >= 2,
     text: f && f.kind === 'video' && $('#x-text').value.trim(),
+    fade: f && f.kind === 'video' && (num($('#f-in').value) > 0 || num($('#f-out').value) > 0),
     audio: f && f.kind === 'video' && $('#a-file').value,
   }[state.tab];
+  const fh = $('#f-hint');
+  if (f && f.kind === 'video') {
+    const total = (num($('#f-in').value) || 0) + (num($('#f-out').value) || 0);
+    fh.textContent = `Видеонун узактыгы: ${f.duration.toFixed(1)} сек` + (total > f.duration ? ' — fade узактыгы өтө чоң!' : '');
+    fh.style.color = total > f.duration ? 'var(--err)' : '';
+  } else fh.textContent = '';
   $('#run').disabled = !ok || state.busy;
-  $('#run').textContent = { trim: 'Кесүү', concat: 'Бириктирүү', text: 'Текст кошуу', audio: 'Үн кошуу' }[state.tab];
+  $('#run').textContent = { trim: 'Кесүү', concat: 'Бириктирүү', text: 'Текст кошуу', fade: 'Fade кошуу', audio: 'Үн кошуу' }[state.tab];
 }
 
 // Табулар
@@ -213,22 +248,40 @@ $('#tabs').onclick = (e) => {
   const t = e.target.dataset.t; if (!t) return;
   state.tab = t; status();
   document.querySelectorAll('#tabs button').forEach((b) => b.classList.toggle('on', b.dataset.t === t));
-  for (const n of ['trim', 'concat', 'text', 'audio']) $(`#p-${n}`).hidden = n !== t;
+  for (const n of ['trim', 'concat', 'text', 'fade', 'audio']) $(`#p-${n}`).hidden = n !== t;
   updateRun();
 };
 document.querySelectorAll('[data-set]').forEach((b) => b.onclick = () => { $('#' + b.dataset.set).value = $('#player').currentTime.toFixed(1); });
-['#x-text', '#a-file'].forEach((s) => $(s).addEventListener('input', updateRun));
+['#x-text', '#a-file', '#f-in', '#f-out'].forEach((s) => $(s).addEventListener('input', updateRun));
 
-// Жүктөө
+// Жүктөө (XHR: прогресс көрсөтүү үчүн)
+function uploadOne(file, onProgress) {
+  return new Promise((resolve, reject) => {
+    const x = new XMLHttpRequest();
+    x.open('POST', `/api/upload?name=${encodeURIComponent(file.name)}`);
+    x.upload.onprogress = (e) => e.lengthComputable && onProgress(e.loaded / e.total);
+    x.onload = () => {
+      let body = {}; try { body = JSON.parse(x.responseText); } catch {}
+      x.status >= 200 && x.status < 300 ? resolve(body) : reject(new Error(body.error || `Ката ${x.status}`));
+    };
+    x.onerror = () => reject(new Error('Тармак катасы'));
+    x.send(file);
+  });
+}
 async function uploadFiles(list) {
-  for (const file of list) {
-    status('busy', `Жүктөлүүдө: ${file.name}…`);
-    try {
-      const meta = await api(`/api/upload?name=${encodeURIComponent(file.name)}`, { method: 'POST', body: file });
+  state.busy = true; updateRun();
+  try {
+    for (const [i, file] of list.entries()) {
+      const tag = list.length > 1 ? ` (${i + 1}/${list.length})` : '';
+      status();
+      progress(`Жүктөлүүдө: ${file.name}${tag}`, 0);
+      const meta = await uploadOne(file, (f) => progress(`Жүктөлүүдө: ${file.name}${tag}`, f));
+      progress(`Текшерилүүдө: ${file.name}`);
       await refresh(meta.id);
-      status('ok', `Жүктөлдү: ${file.name}`);
-    } catch (e) { status('err', `${file.name}: ${e.message}`); return; }
-  }
+    }
+    status('ok', list.length > 1 ? `${list.length} файл жүктөлдү` : `Жүктөлдү: ${list[0].name}`);
+  } catch (e) { status('err', e.message); }
+  progress(null); state.busy = false; updateRun();
 }
 const drop = $('#drop');
 drop.onclick = () => $('#file').click();
@@ -245,14 +298,24 @@ $('#run').onclick = async () => {
   if (tab === 'concat') body = { op: 'concat', inputs: state.concat };
   if (tab === 'text') body = { op: 'text', inputs: [f.id], params: { text: $('#x-text').value, pos: $('#x-pos').value, size: num($('#x-size').value), color: $('#x-color').value, start: num($('#x-start').value), end: num($('#x-end').value) } };
   if (tab === 'audio') body = { op: 'audio', inputs: [f.id, $('#a-file').value], params: { mix: $('#a-mix').checked } };
-  state.busy = true; updateRun(); status('busy', 'Иштетилүүдө… (чоң видеолор үчүн убакыт кетиши мүмкүн)');
+  if (tab === 'fade') body = { op: 'fade', inputs: [f.id], params: { fadeIn: num($('#f-in').value) ?? 0, fadeOut: num($('#f-out').value) ?? 0, color: $('#f-color').value } };
+  body.async = true;
+  const labels = { trim: 'Кесилүүдө', concat: 'Бириктирилүүдө', text: 'Текст кошулууда', fade: 'Fade кошулууда', audio: 'Үн кошулууда' };
+  state.busy = true; updateRun(); status(); progress(labels[tab] + '…', 0);
   try {
-    const out = await api('/api/jobs', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
+    let job = await api('/api/jobs', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
+    while (job.status === 'running') {
+      progress(labels[tab] + '…', job.progress);
+      await new Promise((r) => setTimeout(r, 300));
+      job = await api(`/api/jobs/${job.id}`);
+    }
+    if (job.status === 'error') throw new Error(job.error);
+    progress(labels[tab] + '…', 1);
     if (tab === 'concat') state.concat = [];
-    await refresh(out.id);
-    status('ok', `Даяр: ${out.name}. Эми "MP4 жүктөп алуу" баскычын басыңыз же ишти уланта бериңиз.`);
+    await refresh(job.file.id);
+    status('ok', `Даяр: ${job.file.name}. Эми "MP4 жүктөп алуу" баскычын басыңыз же ишти уланта бериңиз.`);
   } catch (e) { status('err', e.message); }
-  state.busy = false; updateRun();
+  progress(null); state.busy = false; updateRun();
 };
 
 refresh();

@@ -11,6 +11,7 @@ import * as trim from './commands/trim.js';
 import * as concat from './commands/concat.js';
 import * as text from './commands/text.js';
 import * as audio from './commands/audio.js';
+import * as fade from './commands/fade.js';
 
 const PUBLIC = fileURLToPath(new URL('../public/', import.meta.url));
 const VIDEO_EXT = new Set(['.mp4', '.mov', '.mkv', '.webm', '.avi', '.m4v']);
@@ -75,30 +76,73 @@ export async function createMontageServer({ workDir }) {
   let queue = Promise.resolve();
   const enqueue = (fn) => { const p = queue.then(fn); queue = p.catch(() => {}); return p; };
 
-  const OPS = {
-    trim: { min: 1, run: (ins, p, out) => trim.run({ positionals: [ins[0]], values: { output: out, start: str(p.start), end: str(p.end), duration: str(p.duration) } }) },
-    concat: { min: 2, run: (ins, p, out) => concat.run({ positionals: ins, values: { output: out } }) },
-    text: { min: 1, run: (ins, p, out) => text.run({ positionals: [ins[0]], values: { output: out, text: p.text, pos: p.pos, size: str(p.size), color: p.color, start: str(p.start), end: str(p.end) } }) },
-    audio: { min: 2, run: (ins, p, out) => audio.run({ positionals: [ins[0]], values: { output: out, audio: ins[1], mix: !!p.mix } }) },
-  };
   const str = (v) => (v === undefined || v === null || v === '' ? undefined : String(v));
+  const dur = (f) => f.duration || 0;
 
-  async function runJob(body) {
+  // run: FFmpeg иши; total: чыгуучу видеонун күтүлгөн узактыгы (прогресс үчүн)
+  const OPS = {
+    trim: { min: 1,
+      total: ([f], p) => {
+        const start = Number(p.start) || 0;
+        const t = p.duration ? Number(p.duration) : (p.end ? Number(p.end) - start : dur(f) - start);
+        return t > 0 ? t : dur(f);
+      },
+      run: (ins, p, out, onProgress) => trim.run({ positionals: [ins[0]], onProgress, values: { output: out, start: str(p.start), end: str(p.end), duration: str(p.duration) } }) },
+    concat: { min: 2,
+      total: (fs) => fs.reduce((a, f) => a + dur(f), 0),
+      run: (ins, p, out, onProgress) => concat.run({ positionals: ins, onProgress, values: { output: out } }) },
+    text: { min: 1,
+      total: ([f]) => dur(f),
+      run: (ins, p, out, onProgress) => text.run({ positionals: [ins[0]], onProgress, values: { output: out, text: p.text, pos: p.pos, size: str(p.size), color: p.color, start: str(p.start), end: str(p.end) } }) },
+    audio: { min: 2,
+      total: ([f, a]) => Math.min(dur(f), dur(a)) || dur(f),
+      run: (ins, p, out, onProgress) => audio.run({ positionals: [ins[0]], onProgress, values: { output: out, audio: ins[1], mix: !!p.mix } }) },
+    fade: { min: 1,
+      total: ([f]) => dur(f),
+      run: (ins, p, out, onProgress) => fade.run({ positionals: [ins[0]], onProgress, values: { output: out, 'fade-in': str(p.fadeIn), 'fade-out': str(p.fadeOut), color: p.color } }) },
+  };
+
+  // Жумуштар: { id, op, status: running|done|error, progress: 0..1, file?, error? }
+  const jobs = new Map();
+
+  /** Жумушту текшерип, иштетүүнү баштайт. Текшерүү каталары дароо ыргытылат. */
+  function startJob(body) {
     const op = OPS[body.op];
     if (!op) throw new HttpError(400, `Белгисиз операция: ${body.op}`);
     const ids = Array.isArray(body.inputs) ? body.inputs : [];
     if (ids.length < op.min) throw new HttpError(400, `"${body.op}" үчүн жок дегенде ${op.min} файл керек`);
-    const inputs = ids.map((id) => pathOf(getFile(id)));
+    const metas = ids.map(getFile);
+    const inputs = metas.map(pathOf);
+    const params = body.params ?? {};
+    const total = op.total(metas, params) || 1;
     const id = randomBytes(8).toString('hex');
     const stored = `${id}.mp4`;
-    try {
-      await enqueue(() => op.run(inputs, body.params ?? {}, join(workDir, stored)));
-    } catch (e) {
-      await rm(join(workDir, stored), { force: true });
-      throw new HttpError(422, e.message);
-    }
-    const base = getFile(ids[0]).name.replace(/\.[^.]+$/, '');
-    return describe(id, `${base}_${body.op}.mp4`, stored, body.op);
+    const job = { id, op: body.op, status: 'running', progress: 0 };
+    jobs.set(id, job);
+    if (jobs.size > 200) jobs.delete(jobs.keys().next().value);
+    job.done = (async () => {
+      try {
+        await enqueue(() => op.run(inputs, params, join(workDir, stored), (sec) => {
+          job.progress = Math.max(job.progress, Math.min(0.99, sec / total));
+        }));
+        const base = metas[0].name.replace(/\.[^.]+$/, '');
+        job.file = await describe(id, `${base}_${body.op}.mp4`, stored, body.op);
+        job.progress = 1; job.status = 'done';
+      } catch (e) {
+        await rm(join(workDir, stored), { force: true });
+        job.status = 'error'; job.error = e.message;
+      }
+    })();
+    return job;
+  }
+  const publicJob = ({ id, op, status, progress, file, error }) => ({ id, op, status, progress, file, error });
+
+  async function runJob(body) {
+    const job = startJob(body);
+    if (body.async) return { status: 202, body: publicJob(job) };
+    await job.done;
+    if (job.status === 'error') throw new HttpError(422, job.error);
+    return { status: 201, body: job.file };
   }
 
   async function upload(req, url) {
@@ -151,7 +195,12 @@ export async function createMontageServer({ workDir }) {
       }
       if (req.method === 'GET' && p === '/api/files') return json(res, 200, Object.values(files).sort((a, b) => a.createdAt - b.createdAt));
       if (req.method === 'POST' && p === '/api/upload') return json(res, 201, await upload(req, url));
-      if (req.method === 'POST' && p === '/api/jobs') return json(res, 201, await runJob(await readJson(req)));
+      if (req.method === 'POST' && p === '/api/jobs') { const r = await runJob(await readJson(req)); return json(res, r.status, r.body); }
+      if ((m = /^\/api\/jobs\/([0-9a-f]{16})$/.exec(p)) && req.method === 'GET') {
+        const job = jobs.get(m[1]);
+        if (!job) throw new HttpError(404, 'Жумуш табылган жок');
+        return json(res, 200, publicJob(job));
+      }
       if ((m = /^\/files\/([0-9a-f]{16})$/.exec(p)) && req.method === 'GET') return serveFile(req, res, getFile(m[1]));
       if ((m = /^\/download\/([0-9a-f]{16})$/.exec(p)) && req.method === 'GET') return serveFile(req, res, getFile(m[1]), { download: true });
       if ((m = /^\/api\/files\/([0-9a-f]{16})$/.exec(p)) && req.method === 'DELETE') {

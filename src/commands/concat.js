@@ -18,7 +18,7 @@ export function buildConcatFilter(infos) {
   return `${parts.join(';')};${joined}concat=n=${infos.length}:v=1:a=1[v][a]`;
 }
 
-export async function run({ positionals, values }) {
+export async function run({ positionals, values, onProgress }) {
   if (positionals.length < 2) throw new Error('Жок дегенде 2 файл керек');
   const output = requireOutput(values);
   const infos = [];
@@ -32,6 +32,6 @@ export async function run({ positionals, values }) {
   }
   const inputs = positionals.flatMap((f) => ['-i', f]);
   await ffmpeg([...inputs, '-filter_complex', buildConcatFilter(infos), '-map', '[v]', '-map', '[a]',
-    '-c:v', 'libx264', '-c:a', 'aac', output]);
+    '-c:v', 'libx264', '-c:a', 'aac', output], { onProgress });
   console.log(`Даяр: ${output}`);
 }

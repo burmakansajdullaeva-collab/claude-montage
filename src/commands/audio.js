@@ -4,7 +4,7 @@ import { requireOutput } from '../utils.js';
 export const help = 'audio <видео> -a <аудио> -o <чыгуу> [--mix]   Музыка кошот (демейки: алмаштырат, --mix: аралаштырат)';
 export const options = { audio: { type: 'string', short: 'a' }, mix: { type: 'boolean' } };
 
-export async function run({ positionals, values }) {
+export async function run({ positionals, values, onProgress }) {
   const [input] = positionals;
   if (!input || !values.audio) throw new Error('Видео жана аудио файлын көрсөтүңүз (-a)');
   const output = requireOutput(values);
@@ -17,6 +17,6 @@ export async function run({ positionals, values }) {
   } else {
     args.push('-map', '0:v', '-map', '1:a');
   }
-  await ffmpeg([...args, '-c:v', 'copy', '-c:a', 'aac', '-shortest', output]);
+  await ffmpeg([...args, '-c:v', 'copy', '-c:a', 'aac', '-shortest', output], { onProgress });
   console.log(`Даяр: ${output}`);
 }

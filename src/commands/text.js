@@ -31,7 +31,7 @@ export function buildFilter({ textFile, fontFile, pos = 'bottom', size = 48, col
   return f;
 }
 
-export async function run({ positionals, values }) {
+export async function run({ positionals, values, onProgress }) {
   const [input] = positionals;
   if (!input || !values.text) throw new Error('Видео жана текст (-t) керек');
   const output = requireOutput(values);
@@ -44,7 +44,7 @@ export async function run({ positionals, values }) {
     const textFile = join(dir, 'text.txt');
     await writeFile(textFile, values.text);
     const vf = buildFilter({ textFile, fontFile: findFont(values.font), pos: values.pos, size: values.size, color: values.color, start, end });
-    await ffmpeg(['-i', input, '-vf', vf, '-c:v', 'libx264', '-c:a', 'copy', output]);
+    await ffmpeg(['-i', input, '-vf', vf, '-c:v', 'libx264', '-c:a', 'copy', output], { onProgress });
   } finally {
     await rm(dir, { recursive: true, force: true });
   }

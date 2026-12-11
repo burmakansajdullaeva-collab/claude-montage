@@ -31,3 +31,29 @@ test('text (кыргызча тамгалар жана атайын символ
   assert.match(m('info', o), /320x240/);
 });
 test('text: туура эмес pos', () => assert.throws(() => m('text', src, '-t', 'x', '--pos', 'zzz', '-o', join(dir, 'x.mp4'))));
+
+import { buildFadeFilters } from '../src/commands/fade.js';
+
+test('fade: фильтр түзүү', () => {
+  const f = buildFadeFilters({ duration: 10, fadeIn: 1, fadeOut: 2 });
+  assert.equal(f.vf, 'fade=t=in:st=0:d=1:color=black,fade=t=out:st=8:d=2:color=black');
+  assert.equal(f.af, 'afade=t=in:st=0:d=1,afade=t=out:st=8:d=2');
+  assert.equal(buildFadeFilters({ duration: 10, fadeIn: 1, hasAudio: false }).af, null);
+  assert.throws(() => buildFadeFilters({ duration: 3, fadeIn: 2, fadeOut: 2 }), /ашпашы/);
+  assert.throws(() => buildFadeFilters({ duration: 3 }), /көрсөтүңүз/);
+  assert.throws(() => buildFadeFilters({ duration: 3, fadeIn: 1, color: 'red' }), /color/);
+});
+
+test('fade: чыныгы эффект (биринчи кадр кара, орто кадр жарык)', () => {
+  const o = join(dir, 'f.mp4');
+  m('fade', src, '--fade-in', '1', '--fade-out', '1', '-o', o);
+  assert.match(m('info', o), /Узактыгы:\s+3\./);
+  const lum = (t) => Number(execFileSync('ffmpeg', ['-v', 'error', '-ss', String(t), '-i', o, '-frames:v', '1',
+    '-vf', 'scale=1:1,format=gray', '-f', 'rawvideo', '-'], { encoding: 'buffer' })[0]);
+  assert.ok(lum(0) < 15, `старт кадры караңгы болушу керек (${lum(0)})`);
+  assert.ok(lum(1.5) > lum(0) + 40, 'ортодо кадр жарык болушу керек');
+});
+test('fade: ката учурлары', () => {
+  assert.throws(() => m('fade', src, '-o', join(dir, 'x.mp4')));
+  assert.throws(() => m('fade', src, '--fade-in', '9', '-o', join(dir, 'x.mp4')));
+});

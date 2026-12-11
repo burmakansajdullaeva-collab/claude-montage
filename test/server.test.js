@@ -118,3 +118,48 @@ test('үн: үнсүз видеого --mix', async () => {
   const r = await job('audio', [silent.id, song.id], { mix: true });
   assert.equal(r.status, 201, JSON.stringify(r.body)); assert.ok(r.body.hasAudio);
 });
+
+test('fade (сервер аркылуу)', async () => {
+  const r = await job('fade', [a], { fadeIn: 1, fadeOut: 1 });
+  assert.equal(r.status, 201, JSON.stringify(r.body));
+  assert.ok(Math.abs(r.body.duration - 4) < 0.3);
+  assert.equal((await job('fade', [a], { fadeIn: 3, fadeOut: 3 })).status, 422);
+  assert.equal((await job('fade', [a], {})).status, 422);
+});
+
+test('async жумуш: прогресс 0 → 1 жана натыйжа', async () => {
+  // узагыраак клип: прогресс бир нече жолу өзгөрсүн
+  const long = join(dir, 'long.mp4');
+  execFileSync('ffmpeg', ['-v', 'error', '-f', 'lavfi', '-i', 'testsrc=duration=20:size=640x360:rate=25',
+    '-f', 'lavfi', '-i', 'sine=duration=20', '-c:v', 'libx264', '-pix_fmt', 'yuv420p', '-c:a', 'aac', long]);
+  const id = (await upload(long, 'long.mp4')).body.id;
+  const r = await fetch(`${base}/api/jobs`, { method: 'POST', body: JSON.stringify({ op: 'text', inputs: [id], params: { text: 'Прогресс' }, async: true }) });
+  assert.equal(r.status, 202);
+  const j = await r.json();
+  assert.equal(j.status, 'running');
+  const seen = [];
+  let cur;
+  for (let i = 0; i < 300; i++) {
+    cur = await (await fetch(`${base}/api/jobs/${j.id}`)).json();
+    seen.push(cur.progress);
+    if (cur.status !== 'running') break;
+    await new Promise((res) => setTimeout(res, 100));
+  }
+  assert.equal(cur.status, 'done', JSON.stringify(cur));
+  assert.equal(cur.progress, 1);
+  assert.ok(cur.file.id && cur.file.duration > 19);
+  assert.ok(seen.every((v, i) => i === 0 || v >= seen[i - 1]), 'прогресс кемибеши керек');
+  assert.ok(seen.every((v) => v >= 0 && v <= 1));
+  console.log('# прогресс үлгүлөрү:', seen.length, seen.slice(0, 6).map((v) => v.toFixed(2)).join(' '));
+});
+
+test('async жумуш: ката жана белгисиз ID', async () => {
+  const r = await fetch(`${base}/api/jobs`, { method: 'POST', body: JSON.stringify({ op: 'fade', inputs: [a], params: {}, async: true }) });
+  const j = await r.json();
+  let cur;
+  for (let i = 0; i < 100; i++) { cur = await (await fetch(`${base}/api/jobs/${j.id}`)).json(); if (cur.status !== 'running') break; await new Promise((res) => setTimeout(res, 50)); }
+  assert.equal(cur.status, 'error'); assert.match(cur.error, /fade-in/);
+  assert.equal((await fetch(`${base}/api/jobs/0000000000000000`)).status, 404);
+  const files = await (await fetch(`${base}/api/files`)).json();
+  assert.ok(!files.some((f) => f.id === j.id), 'ийгиликсиз жумуштун файлы калбашы керек');
+});
