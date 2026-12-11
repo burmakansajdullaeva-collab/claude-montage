@@ -163,3 +163,83 @@ test('async жумуш: ката жана белгисиз ID', async () => {
   const files = await (await fetch(`${base}/api/files`)).json();
   assert.ok(!files.some((f) => f.id === j.id), 'ийгиликсиз жумуштун файлы калбашы керек');
 });
+
+// ---- Cancel ----
+import { readdirSync } from 'node:fs';
+
+const startJob = async (op, inputs, params = {}) => {
+  const r = await fetch(`${base}/api/jobs`, { method: 'POST', body: JSON.stringify({ op, inputs, params, async: true }) });
+  assert.equal(r.status, 202);
+  return r.json();
+};
+const getJob = async (id) => (await fetch(`${base}/api/jobs/${id}`)).json();
+const cancel = (id) => fetch(`${base}/api/jobs/${id}/cancel`, { method: 'POST' });
+const waitFor = async (id, pred, ms = 20000) => {
+  for (let t = 0; t < ms; t += 100) { const j = await getJob(id); if (pred(j)) return j; await new Promise((r) => setTimeout(r, 100)); }
+  throw new Error('күтүү убактысы бүттү');
+};
+const ffmpegAlive = (needle) => {
+  try { execFileSync('pgrep', ['-f', needle]); return true; } catch { return false; } // 1 = табылган жок
+};
+
+let longId;
+test('cancel: даярдык (узак видео)', async () => {
+  const long = join(dir, 'long2.mp4');
+  execFileSync('ffmpeg', ['-v', 'error', '-f', 'lavfi', '-i', 'testsrc2=duration=40:size=1280x720:rate=30',
+    '-f', 'lavfi', '-i', 'sine=duration=40', '-c:v', 'libx264', '-preset', 'ultrafast', '-pix_fmt', 'yuv420p', '-c:a', 'aac', long]);
+  longId = (await upload(long, 'long2.mp4')).body.id;
+});
+
+test('cancel: иштеп жаткан жумуш токтойт, процесс жана файл калбайт', async () => {
+  const filesBefore = (await (await fetch(`${base}/api/files`)).json()).length;
+  const j = await startJob('text', [longId], { text: 'Токтот' });
+  await waitFor(j.id, (x) => x.progress > 0.02);          // чындап иштеп баштасын
+  assert.ok(ffmpegAlive(`${j.id}.mp4`), 'ffmpeg иштеп жатышы керек');
+  const t0 = Date.now();
+  const r = await cancel(j.id);
+  assert.equal(r.status, 200);
+  assert.equal((await r.json()).status, 'cancelled');
+  assert.ok(Date.now() - t0 < 5000, 'тез токтошу керек');
+  assert.equal((await getJob(j.id)).status, 'cancelled');
+  assert.equal(ffmpegAlive(`${j.id}.mp4`), false, 'ffmpeg процесси калбашы керек');
+  assert.ok(!readdirSync(join(dir, 'ws')).some((n) => n.startsWith(j.id)), 'жарым-жартылай файл өчүрүлүшү керек');
+  assert.equal((await (await fetch(`${base}/api/files`)).json()).length, filesBefore, 'китепканага жаңы файл кошулбашы керек');
+});
+
+test('cancel: кезекте турган жумуш башталбайт, токтотулгандан кийин кезек улана берет', async () => {
+  const A = await startJob('text', [longId], { text: 'A' });          // узак
+  const B = await startJob('text', [a], { text: 'B' });               // кезекте күтөт
+  await waitFor(A.id, (x) => x.progress > 0.02);
+  const tq = Date.now();
+  assert.equal((await cancel(B.id)).status, 200);                      // кезектеги B токтотулат
+  assert.ok(Date.now() - tq < 1000, 'кезектеги жумуш A бүтүшүн күтпөй, дароо токтошу керек');
+  assert.equal((await getJob(A.id)).status, 'running', 'A тийилбей иштей бериши керек');
+  assert.equal((await getJob(B.id)).status, 'cancelled');
+  const C = await startJob('text', [a], { text: 'C' });               // B'нин артындагы жумуш
+  assert.equal((await cancel(A.id)).status, 200);                      // A токтотулат → кезек бошойт
+  const doneC = await waitFor(C.id, (x) => x.status !== 'running');
+  assert.equal(doneC.status, 'done', JSON.stringify(doneC));           // C кадимкидей аяктайт
+  assert.ok(!readdirSync(join(dir, 'ws')).some((n) => n.startsWith(B.id) || n.startsWith(A.id)));
+});
+
+test('cancel: аяктаган / белгисиз жумуш', async () => {
+  const j = await startJob('trim', [a], { start: 0, end: 1 });
+  const fin = await waitFor(j.id, (x) => x.status !== 'running');
+  assert.equal(fin.status, 'done');
+  assert.equal((await cancel(j.id)).status, 409);
+  assert.equal((await fetch(`${base}/api/jobs/0000000000000000/cancel`, { method: 'POST' })).status, 404);
+  assert.ok((await fetch(`${base}/files/${fin.file.id}`)).ok, 'аяктаган файл сакталышы керек');
+});
+
+test('cancel: токтотулгандан кийин синхрондуу API мурдагыдай иштейт', async () => {
+  const r = await job('trim', [a], { start: 1, end: 2 });
+  assert.equal(r.status, 201);
+});
+
+test('cancel: server.cancelAll() бардык жумуштарды токтотот (сервер өчкөндө)', async () => {
+  const j = await startJob('text', [longId], { text: 'Z' });
+  await waitFor(j.id, (x) => x.progress > 0.02);
+  assert.equal(await server.cancelAll(), 1);
+  assert.equal((await getJob(j.id)).status, 'cancelled');
+  assert.equal(ffmpegAlive(`${j.id}.mp4`), false);
+});

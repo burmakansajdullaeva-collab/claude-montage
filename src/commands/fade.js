@@ -23,7 +23,7 @@ export function buildFadeFilters({ duration, fadeIn = 0, fadeOut = 0, color = 'b
   return { vf: v.join(','), af: hasAudio ? a.join(',') : null };
 }
 
-export async function run({ positionals, values, onProgress }) {
+export async function run({ positionals, values, onProgress, signal }) {
   const [input] = positionals;
   if (!input) throw new Error('Видео файлын көрсөтүңүз');
   const output = requireOutput(values);
@@ -45,6 +45,6 @@ export async function run({ positionals, values, onProgress }) {
   });
   const args = ['-i', input, '-vf', vf];
   if (af) args.push('-af', af);
-  await ffmpeg([...args, '-c:v', 'libx264', '-pix_fmt', 'yuv420p', ...(af ? ['-c:a', 'aac'] : []), output], { onProgress });
+  await ffmpeg([...args, '-c:v', 'libx264', '-pix_fmt', 'yuv420p', ...(af ? ['-c:a', 'aac'] : []), output], { onProgress, signal });
   console.log(`Даяр: ${output}`);
 }

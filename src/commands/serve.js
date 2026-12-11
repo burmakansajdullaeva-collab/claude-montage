@@ -11,5 +11,15 @@ export async function run({ values }) {
   server.listen(port, '127.0.0.1', () => {
     console.log(`Montage иштеп жатат: http://127.0.0.1:${port}  (файлдар: ${workDir})`);
   });
+  // Ctrl+C же SIGTERM: иштеп жаткан FFmpeg'дерди токтотуп, андан соң чыгабыз (процесстер жетим калбасын)
+  for (const sig of ['SIGINT', 'SIGTERM']) {
+    process.once(sig, async () => {
+      console.log('\nТоктотулууда…');
+      const n = await server.cancelAll();
+      if (n) console.log(`${n} жумуш токтотулду`);
+      server.close(() => process.exit(0));
+      server.closeAllConnections?.();
+    });
+  }
   await new Promise((res) => server.on('close', res));
 }

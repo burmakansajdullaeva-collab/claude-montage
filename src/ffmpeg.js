@@ -1,11 +1,24 @@
 import { spawn } from 'node:child_process';
 import { access } from 'node:fs/promises';
 
-/** Тышкы программаны иштетип, stdout'ту кайтарат. onLine берилсе, stdout саптары ошого жөнөтүлөт. */
-export function run(cmd, args, { inherit = false, onLine } = {}) {
+export const abortError = () => Object.assign(new Error('Токтотулду'), { name: 'AbortError' });
+
+/**
+ * Тышкы программаны иштетип, stdout'ту кайтарат. onLine берилсе, stdout саптары ошого жөнөтүлөт.
+ * signal токтотулса: алгач SIGINT (FFmpeg файлды таза жабат), 3 сек ичинде токтобосо SIGKILL.
+ */
+export function run(cmd, args, { inherit = false, onLine, signal } = {}) {
   return new Promise((resolve, reject) => {
+    if (signal?.aborted) return reject(abortError());
     const p = spawn(cmd, args, { stdio: inherit ? ['ignore', 'inherit', 'inherit'] : ['ignore', 'pipe', 'pipe'] });
-    let out = '', err = '', buf = '';
+    let out = '', err = '', buf = '', aborted = false, killTimer;
+    const onAbort = () => {
+      aborted = true;
+      p.kill('SIGINT');
+      killTimer = setTimeout(() => p.kill('SIGKILL'), 3000);
+    };
+    signal?.addEventListener('abort', onAbort, { once: true });
+    const cleanup = () => { clearTimeout(killTimer); signal?.removeEventListener('abort', onAbort); };
     p.stdout?.on('data', (d) => {
       if (!onLine) { out += d; return; }
       buf += d;
@@ -13,16 +26,22 @@ export function run(cmd, args, { inherit = false, onLine } = {}) {
       lines.forEach(onLine);
     });
     p.stderr?.on('data', (d) => (err += d));
-    p.on('error', (e) =>
-      reject(e.code === 'ENOENT' ? new Error(`"${cmd}" табылган жок. FFmpeg орнотуңуз (scripts/setup.sh).`) : e));
-    p.on('close', (code) =>
-      code === 0 ? resolve(out) : reject(new Error(`${cmd} ${code} коду менен аяктады\n${err.split('\n').slice(-8).join('\n')}`)));
+    p.on('error', (e) => {
+      cleanup();
+      reject(e.code === 'ENOENT' ? new Error(`"${cmd}" табылган жок. FFmpeg орнотуңуз (scripts/setup.sh).`) : e);
+    });
+    p.on('close', (code) => {
+      cleanup();
+      if (aborted) return reject(abortError());
+      code === 0 ? resolve(out) : reject(new Error(`${cmd} ${code} коду менен аяктады\n${err.split('\n').slice(-8).join('\n')}`));
+    });
   });
 }
 
 /**
  * FFmpeg'ди иштетет. Чыгуучу файлды ар дайым ашык жазат (-y).
  * onProgress(секунда) берилсе, чыгуучу видеонун даяр болгон убактысы ошого билдирилет.
+ * signal (AbortSignal) менен жумушту токтотууга болот.
  */
 export function ffmpeg(args, { onProgress, ...opts } = {}) {
   if (!onProgress) return run('ffmpeg', ['-hide_banner', '-loglevel', 'error', '-stats', '-y', ...args], { inherit: true, ...opts });

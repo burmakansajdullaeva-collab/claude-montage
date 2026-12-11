@@ -1,6 +1,6 @@
-import { test, before } from 'node:test';
+import { test, before, after } from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdtempSync, existsSync } from 'node:fs';
+import { mkdtempSync, existsSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { execFileSync } from 'node:child_process';
@@ -9,6 +9,8 @@ const bin = new URL('../bin/montage.js', import.meta.url).pathname;
 const dir = mkdtempSync(join(tmpdir(), 'montage-test-'));
 const src = join(dir, 'src.mp4');
 const m = (...a) => execFileSync('node', [bin, ...a], { encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'] });
+
+after(() => rmSync(dir, { recursive: true, force: true }));
 
 before(() => {
   execFileSync('ffmpeg', ['-v', 'error', '-f', 'lavfi', '-i', 'testsrc=duration=3:size=320x240:rate=15',
