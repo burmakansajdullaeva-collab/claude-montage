@@ -1,0 +1,13 @@
+{
+  "name": "claude-montage",
+  "version": "0.1.0",
+  "description": "FFmpeg негизиндеги видео монтаждоочу CLI куралы",
+  "type": "module",
+  "bin": { "montage": "bin/montage.js" },
+  "scripts": {
+    "start": "node bin/montage.js",
+    "test": "node --test \"test/*.test.js\""
+  },
+  "engines": { "node": ">=18" },
+  "license": "MIT"
+}
