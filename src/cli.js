@@ -7,8 +7,10 @@ import * as speed from './commands/speed.js';
 import * as resize from './commands/resize.js';
 import * as extractAudio from './commands/extract-audio.js';
 import * as gif from './commands/gif.js';
+import * as text from './commands/text.js';
+import * as serve from './commands/serve.js';
 
-export const commands = { info, trim, concat, audio, speed, resize, 'extract-audio': extractAudio, gif };
+export const commands = { info, trim, concat, audio, speed, resize, 'extract-audio': extractAudio, gif, text, serve };
 
 export function usage() {
   return `montage — FFmpeg негизиндеги видео монтаждоо куралы

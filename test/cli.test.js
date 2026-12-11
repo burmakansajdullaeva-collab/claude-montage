@@ -24,3 +24,10 @@ test('extract-audio', () => { const o = join(dir, 'a.mp3'); m('extract-audio', s
 test('audio', () => { const o = join(dir, 'av.mp4'); const a = join(dir, 'a.mp3'); m('extract-audio', src, '-o', a); m('audio', src, '-a', a, '-o', o, '--mix'); assert.ok(existsSync(o)); });
 test('gif', () => { const o = join(dir, 'g.gif'); m('gif', src, '-d', '1', '-w', '160', '-o', o); assert.ok(existsSync(o)); });
 test('белгисиз буйрук', () => assert.throws(() => m('foo')));
+
+test('text (кыргызча тамгалар жана атайын символдор)', () => {
+  const o = join(dir, 'tx.mp4');
+  m('text', src, '-t', "Салам, Кыргызстан! it's: 100%", '--pos', 'center', '-s', '0', '-e', '2', '-o', o);
+  assert.match(m('info', o), /320x240/);
+});
+test('text: туура эмес pos', () => assert.throws(() => m('text', src, '-t', 'x', '--pos', 'zzz', '-o', join(dir, 'x.mp4'))));

@@ -23,3 +23,29 @@ export function requireOutput(values) {
   if (!values.output) throw new Error('Чыгуучу файлды көрсөтүңүз: -o <файл>');
   return values.output;
 }
+
+import { existsSync } from 'node:fs';
+
+const FONT_CANDIDATES = [
+  '/usr/share/fonts/truetype/dejavu/DejaVuSans-Bold.ttf',
+  '/usr/share/fonts/dejavu/DejaVuSans-Bold.ttf',
+  '/usr/share/fonts/truetype/liberation/LiberationSans-Bold.ttf',
+  '/System/Library/Fonts/Supplemental/Arial Bold.ttf',
+  'C:/Windows/Fonts/arialbd.ttf',
+];
+
+/** Кыргызча (кирилл) тамгаларды колдогон шрифтти табат. */
+export function findFont(custom) {
+  if (custom) {
+    if (!existsSync(custom)) throw new Error(`Шрифт табылган жок: ${custom}`);
+    return custom;
+  }
+  const f = FONT_CANDIDATES.find(existsSync);
+  if (!f) throw new Error('Шрифт табылган жок. --font <файл.ttf> менен көрсөтүңүз');
+  return f;
+}
+
+/** FFmpeg фильтр аргументинин ичинде атайын символдор үчүн экранирлөө. */
+export function escapeFilterValue(s) {
+  return String(s).replace(/\\/g, '\\\\').replace(/:/g, '\\:').replace(/'/g, "\\'");
+}

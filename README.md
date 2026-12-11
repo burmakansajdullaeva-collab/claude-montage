@@ -5,7 +5,15 @@ FFmpeg негизиндеги видео монтаждоочу CLI куралы
 ## Талаптар
 Node.js ≥ 18 жана FFmpeg. Текшерүү/орнотуу: `bash scripts/setup.sh`
 
-## Колдонуу
+## Веб интерфейс
+```bash
+node bin/montage.js serve            # http://127.0.0.1:3000
+node bin/montage.js serve --port 8080 --dir mywork
+```
+Браузерде: видеону жүктөө (сүйрөп таштоо) → кесүү → бириктирүү → текст кошуу → үн кошуу → **MP4 жүктөп алуу**.
+Ар операция жаңы клип катары китепканага кошулат, баштапкы файл сакталат. Сервер `127.0.0.1`'де гана угат; файлдар `workspace/` папкасында турат.
+
+## CLI колдонуу
 ```bash
 node bin/montage.js info video.mp4
 node bin/montage.js trim video.mp4 -s 0:10 -d 5 -o clip.mp4
@@ -15,11 +23,13 @@ node bin/montage.js speed video.mp4 -f 2 -o fast.mp4
 node bin/montage.js resize video.mp4 -w 720 -o small.mp4
 node bin/montage.js extract-audio video.mp4 -o sound.mp3
 node bin/montage.js gif video.mp4 -s 3 -d 2 -o anim.gif
+node bin/montage.js text video.mp4 -t "Салам!" --pos center --size 56 -s 1 -e 4 -o titled.mp4
 ```
 
 ## Түзүм
 - `bin/montage.js` — кирүү чекити
 - `src/cli.js` — буйруктарды таратуу
 - `src/commands/` — ар буйрук өзүнчө модуль
+- `src/server.js`, `public/index.html` — веб интерфейс (REST API + бир беттик UI)
 - `src/ffmpeg.js`, `src/utils.js` — FFmpeg чакыруу жана жардамчылар
 - `test/` — тесттер (`npm test`)

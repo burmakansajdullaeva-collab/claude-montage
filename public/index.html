@@ -1,0 +1,261 @@
+<!DOCTYPE html>
+<html lang="ky">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Montage — видео монтаж</title>
+<style>
+  :root { --bg:#14161a; --panel:#1d2026; --line:#2c313a; --text:#e8eaed; --muted:#9aa3af; --accent:#4f8cff; --ok:#3ecf8e; --err:#ff6b6b; }
+  * { box-sizing: border-box; }
+  body { margin:0; font:15px/1.4 system-ui,sans-serif; background:var(--bg); color:var(--text); }
+  header { padding:12px 20px; border-bottom:1px solid var(--line); display:flex; align-items:center; gap:12px; }
+  header h1 { margin:0; font-size:18px; }
+  header span { color:var(--muted); font-size:13px; }
+  main { display:grid; grid-template-columns:300px 1fr 340px; gap:16px; padding:16px; min-height:calc(100vh - 54px); }
+  section { background:var(--panel); border:1px solid var(--line); border-radius:10px; padding:14px; }
+  h2 { margin:0 0 10px; font-size:13px; text-transform:uppercase; letter-spacing:.06em; color:var(--muted); }
+  #drop { border:2px dashed var(--line); border-radius:8px; padding:18px; text-align:center; color:var(--muted); cursor:pointer; transition:.15s; }
+  #drop.over, #drop:hover { border-color:var(--accent); color:var(--text); }
+  #list { list-style:none; margin:12px 0 0; padding:0; display:flex; flex-direction:column; gap:6px; max-height:60vh; overflow:auto; }
+  #list li { display:flex; align-items:center; gap:8px; padding:8px; border:1px solid var(--line); border-radius:8px; cursor:pointer; }
+  #list li.active { border-color:var(--accent); background:#202838; }
+  #list .name { flex:1; min-width:0; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
+  #list .meta { color:var(--muted); font-size:12px; }
+  #list button { padding:2px 7px; }
+  video { width:100%; max-height:62vh; background:#000; border-radius:8px; }
+  #empty { color:var(--muted); text-align:center; padding:80px 0; }
+  .bar { display:flex; gap:8px; align-items:center; margin-top:10px; flex-wrap:wrap; }
+  .bar .title { flex:1; font-weight:600; }
+  button, .btn { background:#2a303a; color:var(--text); border:1px solid var(--line); border-radius:7px; padding:7px 12px; font:inherit; cursor:pointer; text-decoration:none; }
+  button:hover:not(:disabled), .btn:hover { border-color:var(--accent); }
+  button:disabled { opacity:.45; cursor:default; }
+  button.primary, .btn.primary { background:var(--accent); border-color:var(--accent); color:#fff; }
+  .tabs { display:flex; gap:4px; margin-bottom:12px; }
+  .tabs button { flex:1; padding:6px 4px; font-size:13px; }
+  .tabs button.on { background:var(--accent); border-color:var(--accent); }
+  label { display:block; margin:10px 0 4px; color:var(--muted); font-size:13px; }
+  input[type=text], input[type=number], select, textarea { width:100%; background:#14161a; color:var(--text); border:1px solid var(--line); border-radius:7px; padding:7px 9px; font:inherit; }
+  input[type=color] { width:100%; height:34px; background:#14161a; border:1px solid var(--line); border-radius:7px; }
+  .row { display:flex; gap:8px; } .row > * { flex:1; }
+  .hint { color:var(--muted); font-size:12px; margin-top:6px; }
+  .pick { display:flex; align-items:center; gap:8px; padding:6px 0; }
+  .pick .n { width:22px; height:22px; border-radius:50%; background:var(--accent); display:inline-grid; place-items:center; font-size:12px; }
+  #run { width:100%; margin-top:14px; padding:10px; }
+  #status { margin-top:12px; padding:9px 11px; border-radius:7px; font-size:13px; display:none; }
+  #status.busy { display:block; background:#202838; color:var(--accent); }
+  #status.ok { display:block; background:#1b2e26; color:var(--ok); }
+  #status.err { display:block; background:#33201f; color:var(--err); white-space:pre-wrap; }
+  @media (max-width:1000px) { main { grid-template-columns:1fr; } }
+</style>
+</head>
+<body>
+<header><h1>🎬 Montage</h1><span>видеону жүктө · кес · бириктир · текст жана үн кош · MP4 сакта</span></header>
+<main>
+  <section>
+    <h2>1. Китепкана</h2>
+    <div id="drop">Видео же аудио файлды ушул жерге таштаңыз<br>же чыкылдатып тандаңыз</div>
+    <input id="file" type="file" accept="video/*,audio/*,.mkv,.mov" multiple hidden>
+    <ul id="list"></ul>
+  </section>
+
+  <section>
+    <h2>Алдын ала көрүү</h2>
+    <div id="empty">Китепканадан файл тандаңыз</div>
+    <video id="player" controls hidden></video>
+    <div class="bar" id="playbar" hidden>
+      <span class="title" id="ptitle"></span>
+      <a class="btn primary" id="dl">⬇ MP4 жүктөп алуу</a>
+    </div>
+  </section>
+
+  <section>
+    <h2>2. Аспаптар</h2>
+    <div class="tabs" id="tabs">
+      <button data-t="trim" class="on">Кесүү</button>
+      <button data-t="concat">Бириктирүү</button>
+      <button data-t="text">Текст</button>
+      <button data-t="audio">Үн</button>
+    </div>
+
+    <div id="p-trim">
+      <div class="row">
+        <div><label>Башы (сек)</label><input type="number" id="t-start" min="0" step="0.1" value="0"></div>
+        <div><label>Аягы (сек)</label><input type="number" id="t-end" min="0" step="0.1"></div>
+      </div>
+      <div class="row" style="margin-top:8px">
+        <button data-set="t-start">⏱ Башы = учурдагы</button>
+        <button data-set="t-end">⏱ Аягы = учурдагы</button>
+      </div>
+      <div class="hint">Тандалган видео кесилет. Жаңы клип китепканага кошулат, баштапкы сакталат.</div>
+    </div>
+
+    <div id="p-concat" hidden>
+      <div class="hint" style="margin:0 0 6px">Бириктирүү тартиби боюнча видеолорду белгилеңиз:</div>
+      <div id="concat-list"></div>
+      <div class="hint">Өлчөмү биринчи клиптин өлчөмүнө келтирилет. Үнсүз клиптер да болот.</div>
+    </div>
+
+    <div id="p-text" hidden>
+      <label>Текст</label><textarea id="x-text" rows="2" placeholder="Мисалы: Салам, Кыргызстан!"></textarea>
+      <div class="row">
+        <div><label>Орду</label><select id="x-pos"><option value="bottom">Төмөндө</option><option value="center">Ортодо</option><option value="top">Жогоруда</option></select></div>
+        <div><label>Өлчөмү</label><input type="number" id="x-size" min="8" value="48"></div>
+      </div>
+      <label>Түсү</label><input type="color" id="x-color" value="#ffffff">
+      <div class="row">
+        <div><label>Башы (сек)</label><input type="number" id="x-start" min="0" step="0.1" placeholder="баштан"></div>
+        <div><label>Аягы (сек)</label><input type="number" id="x-end" min="0" step="0.1" placeholder="акырына чейин"></div>
+      </div>
+      <div class="hint">Убакытты бош калтырсаңыз, текст видеонун бою көрүнөт.</div>
+    </div>
+
+    <div id="p-audio" hidden>
+      <label>Музыка / үн файлы</label><select id="a-file"></select>
+      <div class="pick"><input type="checkbox" id="a-mix"><label for="a-mix" style="margin:0">Видеонун үнү менен аралаштыруу</label></div>
+      <div class="hint">Тандалбаса, видеонун үнү музыкага алмаштырылат. Узактык видеонун узактыгы менен чектелет.</div>
+    </div>
+
+    <button class="primary" id="run" disabled>Колдонуу</button>
+    <div id="status"></div>
+  </section>
+</main>
+
+<script>
+const $ = (s) => document.querySelector(s);
+const state = { files: [], current: null, tab: 'trim', concat: [], busy: false };
+
+const fmt = (s) => { s = Math.round(s); return `${Math.floor(s / 60)}:${String(s % 60).padStart(2, '0')}`; };
+const mb = (b) => (b / 1048576).toFixed(1) + ' МБ';
+const num = (v) => (v === '' ? undefined : Number(v));
+
+function status(kind, msg) {
+  const el = $('#status');
+  el.className = kind || '';
+  el.textContent = msg || '';
+}
+
+async function api(path, opts) {
+  const r = await fetch(path, opts);
+  const body = await r.json().catch(() => ({}));
+  if (!r.ok) throw new Error(body.error || `Ката ${r.status}`);
+  return body;
+}
+
+async function refresh(selectId) {
+  state.files = await api('/api/files');
+  if (selectId) state.current = selectId;
+  if (state.current && !state.files.some((f) => f.id === state.current)) state.current = null;
+  state.concat = state.concat.filter((id) => state.files.some((f) => f.id === id));
+  render();
+}
+
+const cur = () => state.files.find((f) => f.id === state.current);
+
+function render() {
+  // Китепкана
+  const ul = $('#list'); ul.replaceChildren();
+  for (const f of state.files) {
+    const li = document.createElement('li');
+    if (f.id === state.current) li.className = 'active';
+    const name = document.createElement('div'); name.className = 'name'; name.textContent = (f.kind === 'audio' ? '🎵 ' : '🎞 ') + f.name; name.title = f.name;
+    const meta = document.createElement('div'); meta.className = 'meta'; meta.textContent = `${fmt(f.duration)} · ${mb(f.size)}`;
+    const del = document.createElement('button'); del.textContent = '✕'; del.title = 'Өчүрүү';
+    del.onclick = async (e) => { e.stopPropagation(); if (confirm(`"${f.name}" өчүрүлсүнбү?`)) { await api(`/api/files/${f.id}`, { method: 'DELETE' }); refresh(); } };
+    const box = document.createElement('div'); box.style.cssText = 'flex:1;min-width:0'; box.append(name, meta);
+    li.append(box, del);
+    li.onclick = () => { state.current = f.id; render(); };
+    ul.append(li);
+  }
+  // Плеер
+  const f = cur(), player = $('#player');
+  $('#empty').hidden = !!f; player.hidden = $('#playbar').hidden = !f;
+  if (f) {
+    const src = `/files/${f.id}`;
+    if (!player.src.endsWith(src)) player.src = src;
+    $('#ptitle').textContent = f.name;
+    $('#dl').href = `/download/${f.id}`;
+    if (f.kind === 'audio') $('#dl').textContent = '⬇ Жүктөп алуу'; else $('#dl').textContent = '⬇ MP4 жүктөп алуу';
+    if ($('#t-end').dataset.for !== f.id) { $('#t-end').value = f.duration.toFixed(1); $('#t-end').dataset.for = f.id; $('#t-start').value = 0; }
+  } else { player.removeAttribute('src'); player.load(); }
+  // Бириктирүү тизмеси
+  const cl = $('#concat-list'); cl.replaceChildren();
+  for (const v of state.files.filter((x) => x.kind === 'video')) {
+    const row = document.createElement('label'); row.className = 'pick'; row.style.cssText = 'margin:0;color:inherit';
+    const cb = document.createElement('input'); cb.type = 'checkbox'; cb.checked = state.concat.includes(v.id);
+    cb.onchange = () => { state.concat = cb.checked ? [...state.concat, v.id] : state.concat.filter((i) => i !== v.id); render(); };
+    const n = document.createElement('span'); n.className = 'n'; n.textContent = state.concat.indexOf(v.id) + 1; n.style.visibility = cb.checked ? 'visible' : 'hidden';
+    const t = document.createElement('span'); t.textContent = `${v.name} (${fmt(v.duration)})`;
+    row.append(cb, n, t); cl.append(row);
+  }
+  // Аудио тандоо
+  const sel = $('#a-file'), prev = sel.value; sel.replaceChildren();
+  for (const a of state.files.filter((x) => x.id !== state.current && (x.kind === 'audio' || x.hasAudio))) {
+    const o = document.createElement('option'); o.value = a.id; o.textContent = (a.kind === 'audio' ? '🎵 ' : '🎞 ') + a.name; sel.append(o);
+  }
+  if ([...sel.options].some((o) => o.value === prev)) sel.value = prev;
+  updateRun();
+}
+
+function updateRun() {
+  const f = cur();
+  const ok = {
+    trim: f && f.kind === 'video',
+    concat: state.concat.length >= 2,
+    text: f && f.kind === 'video' && $('#x-text').value.trim(),
+    audio: f && f.kind === 'video' && $('#a-file').value,
+  }[state.tab];
+  $('#run').disabled = !ok || state.busy;
+  $('#run').textContent = { trim: 'Кесүү', concat: 'Бириктирүү', text: 'Текст кошуу', audio: 'Үн кошуу' }[state.tab];
+}
+
+// Табулар
+$('#tabs').onclick = (e) => {
+  const t = e.target.dataset.t; if (!t) return;
+  state.tab = t; status();
+  document.querySelectorAll('#tabs button').forEach((b) => b.classList.toggle('on', b.dataset.t === t));
+  for (const n of ['trim', 'concat', 'text', 'audio']) $(`#p-${n}`).hidden = n !== t;
+  updateRun();
+};
+document.querySelectorAll('[data-set]').forEach((b) => b.onclick = () => { $('#' + b.dataset.set).value = $('#player').currentTime.toFixed(1); });
+['#x-text', '#a-file'].forEach((s) => $(s).addEventListener('input', updateRun));
+
+// Жүктөө
+async function uploadFiles(list) {
+  for (const file of list) {
+    status('busy', `Жүктөлүүдө: ${file.name}…`);
+    try {
+      const meta = await api(`/api/upload?name=${encodeURIComponent(file.name)}`, { method: 'POST', body: file });
+      await refresh(meta.id);
+      status('ok', `Жүктөлдү: ${file.name}`);
+    } catch (e) { status('err', `${file.name}: ${e.message}`); return; }
+  }
+}
+const drop = $('#drop');
+drop.onclick = () => $('#file').click();
+$('#file').onchange = (e) => { uploadFiles([...e.target.files]); e.target.value = ''; };
+drop.ondragover = (e) => { e.preventDefault(); drop.classList.add('over'); };
+drop.ondragleave = () => drop.classList.remove('over');
+drop.ondrop = (e) => { e.preventDefault(); drop.classList.remove('over'); uploadFiles([...e.dataTransfer.files]); };
+
+// Операцияны иштетүү
+$('#run').onclick = async () => {
+  const f = cur(), tab = state.tab;
+  let body;
+  if (tab === 'trim') body = { op: 'trim', inputs: [f.id], params: { start: num($('#t-start').value) ?? 0, end: num($('#t-end').value) } };
+  if (tab === 'concat') body = { op: 'concat', inputs: state.concat };
+  if (tab === 'text') body = { op: 'text', inputs: [f.id], params: { text: $('#x-text').value, pos: $('#x-pos').value, size: num($('#x-size').value), color: $('#x-color').value, start: num($('#x-start').value), end: num($('#x-end').value) } };
+  if (tab === 'audio') body = { op: 'audio', inputs: [f.id, $('#a-file').value], params: { mix: $('#a-mix').checked } };
+  state.busy = true; updateRun(); status('busy', 'Иштетилүүдө… (чоң видеолор үчүн убакыт кетиши мүмкүн)');
+  try {
+    const out = await api('/api/jobs', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
+    if (tab === 'concat') state.concat = [];
+    await refresh(out.id);
+    status('ok', `Даяр: ${out.name}. Эми "MP4 жүктөп алуу" баскычын басыңыз же ишти уланта бериңиз.`);
+  } catch (e) { status('err', e.message); }
+  state.busy = false; updateRun();
+};
+
+refresh();
+</script>
+</body>
+</html>
